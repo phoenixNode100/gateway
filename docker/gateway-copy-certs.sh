@@ -42,7 +42,7 @@ fi
 CERTS_TO_PATH="$FOLDER"
 
 prompt_proceed () {
- read -p "Do you want to proceed with installation? [Y/N] >>> " PROCEED
+ read -p "Do you want to proceed? [Y/N] >>> " PROCEED
  if [ "$PROCEED" == "" ]
  then
  prompt_proceed
@@ -64,7 +64,7 @@ copy_certs () {
     echo "Files successfully copied from $CERTS_FROM_PATH to $CERTS_TO_PATH"
   else
     echo "Error copying files from $CERTS_FROM_PATH to $CERTS_TO_PATH"
-    copy_certs
+    exit
   fi
 
   echo "Starting container: $INSTANCE_NAME"
@@ -72,13 +72,9 @@ copy_certs () {
   echo
 }
 
-
-
-
-
-# Ask user to confirm and proceed with copying certs
+# Ask user to confirm and proceed
 echo
-echo "ℹ️ Confirm below if the folders are correct:"
+echo "ℹ️ Confirm if this is correct:"
 echo
 printf "%30s %5s\n" "Copy certs FROM:" "$CERTS_FROM_PATH"
 printf "%30s %5s\n" "Copy certs TO:" "$CERTS_TO_PATH"
