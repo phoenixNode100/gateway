@@ -2,20 +2,14 @@ import { BigNumber, utils } from 'ethers';
 import {
   MsgBatchUpdateOrders,
   IndexerGrpcSpotApi,
-  IndexerGrpcDerivativesApi,
   Orderbook,
   SpotOrderHistory,
   GrpcOrderType,
-  FundingPayment,
-  FundingRate,
-  ExchangePagination,
   spotPriceToChainPriceToFixed,
   spotQuantityToChainQuantityToFixed,
-  derivativePriceToChainPriceToFixed,
-  derivativeQuantityToChainQuantityToFixed,
 } from '@injectivelabs/sdk-ts';
 import {
-  ClobMarketsRequest,
+  ClobMarketRequest,
   ClobOrderbookRequest,
   ClobTickerRequest,
   ClobGetOrderRequest,
@@ -23,8 +17,6 @@ import {
   ClobDeleteOrderRequest,
   CLOBMarkets,
   ClobGetOrderResponse,
-  ClobFundingRatesRequest,
-  ClobFundingPaymentsRequest,
 } from '../../clob/clob.requests';
 import { NetworkSelectionRequest } from '../../services/common-interfaces';
 import { InjectiveCLOBConfig } from './injective.clob.config';
@@ -37,7 +29,6 @@ export class InjectiveCLOB {
   private _chain;
   public conf;
   public spotApi: IndexerGrpcSpotApi;
-  public derivativeApi: IndexerGrpcDerivativesApi;
   private _ready: boolean = false;
   public parsedMarkets: CLOBMarkets = {};
 
@@ -45,9 +36,6 @@ export class InjectiveCLOB {
     this._chain = Injective.getInstance(network);
     this.conf = InjectiveCLOBConfig.config;
     this.spotApi = new IndexerGrpcSpotApi(this._chain.endpoints.indexer);
-    this.derivativeApi = new IndexerGrpcDerivativesApi(
-      this._chain.endpoints.indexer
-    );
   }
 
   public static getInstance(chain: string, network: string): InjectiveCLOB {
@@ -73,11 +61,6 @@ export class InjectiveCLOB {
     for (const market of spotMarkets) {
       this.parsedMarkets[market.ticker.replace('/', '-')] = market;
     }
-    const derivativeMarkets = await this.derivativeApi.fetchMarkets();
-    for (const market of derivativeMarkets) {
-      const key = market.ticker.replace('/', '-').replace(' PERP', '-PERP');
-      this.parsedMarkets[key] = market;
-    }
   }
 
   public async init() {
@@ -93,30 +76,20 @@ export class InjectiveCLOB {
   }
 
   public async markets(
-    req: ClobMarketsRequest
+    req: ClobMarketRequest
   ): Promise<{ markets: CLOBMarkets }> {
     if (req.market && req.market.split('-').length === 2) {
       const resp: CLOBMarkets = {};
-      if (req.isDerivative !== undefined && req.isDerivative) {
-        resp[req.market] = this.parsedMarkets[req.market + '-PERP'];
-      } else {
-        resp[req.market] = this.parsedMarkets[req.market];
-      }
+      resp[req.market] = this.parsedMarkets[req.market];
       return { markets: resp };
     }
     return { markets: this.parsedMarkets };
   }
 
   public async orderBook(req: ClobOrderbookRequest): Promise<Orderbook> {
-    if (req.isDerivative !== undefined && req.isDerivative) {
-      return await this.derivativeApi.fetchOrderbook(
-        this.parsedMarkets[req.market + '-PERP'].marketId
-      );
-    } else {
-      return await this.spotApi.fetchOrderbook(
-        this.parsedMarkets[req.market].marketId
-      );
-    }
+    return await this.spotApi.fetchOrderbook(
+      this.parsedMarkets[req.market].marketId
+    );
   }
 
   public async ticker(
@@ -129,12 +102,7 @@ export class InjectiveCLOB {
     req: ClobGetOrderRequest
   ): Promise<{ orders: ClobGetOrderResponse['orders'] }> {
     if (!req.market) return { orders: [] };
-    let marketId;
-    if (req.isDerivative !== undefined && req.isDerivative) {
-      marketId = this.parsedMarkets[req.market + '-PERP'].marketId;
-    } else {
-      marketId = this.parsedMarkets[req.market].marketId;
-    }
+    const marketId = this.parsedMarkets[req.market].marketId;
     const orders: SpotOrderHistory[] = (
       await this.spotApi.fetchOrderHistory({
         subaccountId: req.address,
@@ -170,13 +138,7 @@ export class InjectiveCLOB {
     const wallet = await this._chain.getWallet(req.address);
     const privateKey: string = wallet.privateKey;
     const injectiveAddress: string = wallet.injectiveAddress;
-
-    let market;
-    if (req.leverage !== undefined) {
-      market = this.parsedMarkets[req.market + '-PERP'];
-    } else {
-      market = this.parsedMarkets[req.market];
-    }
+    const market = this.parsedMarkets[req.market];
 
     let orderType: GrpcOrderType = req.side === 'BUY' ? 1 : 2;
     orderType =
@@ -184,64 +146,26 @@ export class InjectiveCLOB {
         ? ((orderType + 6) as GrpcOrderType) // i.e. BUY_LIMIT, SELL_LIMIT are 7, 8 respectively
         : orderType;
 
-    let msg;
-    if (req.leverage !== undefined) {
-      const price = derivativePriceToChainPriceToFixed({
-        value: req.price,
-        quoteDecimals: this._chain.getTokenForSymbol(quote)?.decimals,
-      });
-      const quantity = derivativeQuantityToChainQuantityToFixed({
-        value: req.amount,
-      });
-
-      const baseToken = this._chain.getTokenForSymbol(base);
-
-      const decimalForMargin = baseToken ? baseToken.decimals : 18;
-
-      msg = MsgBatchUpdateOrders.fromJSON({
-        subaccountId: req.address,
-        injectiveAddress,
-        derivativeOrdersToCreate: [
-          {
-            orderType,
-            price,
-            quantity,
-            marketId: market.marketId,
-            feeRecipient: injectiveAddress,
-            margin: utils.formatUnits(
-              InjectiveCLOB.calculateMargin(
-                price,
-                quantity,
-                decimalForMargin,
-                req.leverage
-              ),
-              decimalForMargin
-            ),
-          },
-        ],
-      });
-    } else {
-      msg = MsgBatchUpdateOrders.fromJSON({
-        subaccountId: req.address,
-        injectiveAddress,
-        spotOrdersToCreate: [
-          {
-            orderType,
-            price: spotPriceToChainPriceToFixed({
-              value: req.price,
-              baseDecimals: this._chain.getTokenForSymbol(base)?.decimals,
-              quoteDecimals: this._chain.getTokenForSymbol(quote)?.decimals,
-            }),
-            quantity: spotQuantityToChainQuantityToFixed({
-              value: req.amount,
-              baseDecimals: this._chain.getTokenForSymbol(base)?.decimals,
-            }),
-            marketId: market.marketId,
-            feeRecipient: injectiveAddress,
-          },
-        ],
-      });
-    }
+    const msg = MsgBatchUpdateOrders.fromJSON({
+      subaccountId: req.address,
+      injectiveAddress,
+      spotOrdersToCreate: [
+        {
+          orderType,
+          price: spotPriceToChainPriceToFixed({
+            value: req.price,
+            baseDecimals: this._chain.getTokenForSymbol(base)?.decimals,
+            quoteDecimals: this._chain.getTokenForSymbol(quote)?.decimals,
+          }),
+          quantity: spotQuantityToChainQuantityToFixed({
+            value: req.amount,
+            baseDecimals: this._chain.getTokenForSymbol(base)?.decimals,
+          }),
+          marketId: market.marketId,
+          feeRecipient: injectiveAddress,
+        },
+      ],
+    });
 
     const { txHash } = await this._chain.broadcaster(privateKey).broadcast({
       msgs: msg,
@@ -256,40 +180,20 @@ export class InjectiveCLOB {
     const wallet = await this._chain.getWallet(req.address);
     const privateKey: string = wallet.privateKey;
     const injectiveAddress: string = wallet.injectiveAddress;
-    let market;
 
-    if (req.isDerivative !== undefined && req.isDerivative) {
-      market = this.parsedMarkets[req.market + '-PERP'];
-    } else {
-      market = this.parsedMarkets[req.market];
-    }
+    const market = this.parsedMarkets[req.market];
 
-    let msg;
-    if (req.isDerivative !== undefined && req.isDerivative === true) {
-      msg = MsgBatchUpdateOrders.fromJSON({
-        injectiveAddress,
-        subaccountId: req.address,
-        derivativeOrdersToCancel: [
-          {
-            marketId: market.marketId,
-            subaccountId: req.address,
-            orderHash: req.orderId,
-          },
-        ],
-      });
-    } else {
-      msg = MsgBatchUpdateOrders.fromJSON({
-        injectiveAddress,
-        subaccountId: req.address,
-        spotOrdersToCancel: [
-          {
-            marketId: market.marketId,
-            subaccountId: req.address,
-            orderHash: req.orderId,
-          },
-        ],
-      });
-    }
+    const msg = MsgBatchUpdateOrders.fromJSON({
+      injectiveAddress,
+      subaccountId: req.address,
+      spotOrdersToCancel: [
+        {
+          marketId: market.marketId,
+          subaccountId: req.address,
+          orderHash: req.orderId,
+        },
+      ],
+    });
 
     const { txHash } = await this._chain.broadcaster(privateKey).broadcast({
       msgs: msg,
@@ -310,25 +214,5 @@ export class InjectiveCLOB {
       gasLimit: this.conf.gasLimitEstimate,
       gasCost: this._chain.gasPrice * this.conf.gasLimitEstimate,
     };
-  }
-
-  public async fundingRates(req: ClobFundingRatesRequest): Promise<{
-    fundingRates: Array<FundingRate>;
-    pagination: ExchangePagination;
-  }> {
-    return await this.derivativeApi.fetchFundingRates({
-      marketId: this.parsedMarkets[req.market + '-PERP'].marketId,
-      pagination: { skip: req.skip, limit: req.limit, endTime: req.endTime },
-    });
-  }
-
-  public async fundingPayments(req: ClobFundingPaymentsRequest): Promise<{
-    fundingPayments: Array<FundingPayment>;
-    pagination: ExchangePagination;
-  }> {
-    return await this.derivativeApi.fetchFundingPayments({
-      marketId: this.parsedMarkets[req.market + '-PERP'].marketId,
-      pagination: { skip: req.skip, limit: req.limit, endTime: req.endTime },
-    });
   }
 }
