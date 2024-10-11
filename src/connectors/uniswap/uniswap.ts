@@ -39,7 +39,7 @@ import { Ethereum } from '../../chains/ethereum/ethereum';
 import { Avalanche } from '../../chains/avalanche/avalanche';
 import { Polygon } from '../../chains/polygon/polygon';
 import { BinanceSmartChain } from "../../chains/binance-smart-chain/binance-smart-chain";
-import { ExpectedTrade, Uniswapish } from '../../services/common-interfaces';
+import { ExpectedTrade, Uniswapish, UniswapishTrade } from '../../services/common-interfaces';
 import { getAddress } from 'ethers/lib/utils';
 import { Celo } from '../../chains/celo/celo';
 
@@ -261,7 +261,7 @@ export class Uniswap implements Uniswapish {
       const expectedAmount = route.trade.minimumAmountOut(
         this.getAllowedSlippage(allowedSlippage)
       );
-      return { trade: route.trade, expectedAmount };
+      return { trade: route.trade as unknown as UniswapishTrade, expectedAmount };
     } else {
       const pool = await this.getPool(baseToken, quoteToken, this._feeTier, poolId);
       if (!pool) {
@@ -344,7 +344,7 @@ export class Uniswap implements Uniswapish {
       const expectedAmount = route.trade.maximumAmountIn(
         this.getAllowedSlippage(allowedSlippage)
       );
-      return { trade: route.trade, expectedAmount };
+      return { trade: route.trade as unknown as UniswapishTrade, expectedAmount };
     } else {
       const pool = await this.getPool(quoteToken, baseToken, this._feeTier, poolId);
       if (!pool) {
