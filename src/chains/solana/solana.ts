@@ -275,8 +275,7 @@ export class Solana implements Solanaish {
   // returns Keypair for a private key, which should be encoded in Base58
   getKeypairFromPrivateKey(privateKey: string): Keypair {
     const decoded = bs58.decode(privateKey);
-
-    return Keypair.fromSecretKey(decoded);
+    return Keypair.fromSecretKey(new Uint8Array(decoded));
   }
 
   async getWallet(address: string): Promise<Keypair> {
@@ -293,16 +292,21 @@ export class Solana implements Solanaish {
     }
     const decrypted = await this.decrypt(encryptedPrivateKey, passphrase);
 
-    return Keypair.fromSecretKey(bs58.decode(decrypted));
+    return Keypair.fromSecretKey(new Uint8Array(bs58.decode(decrypted)));
   }
 
   async encrypt(secret: string, password: string): Promise<string> {
     const algorithm = 'aes-256-ctr';
     const iv = crypto.randomBytes(16);
     const salt = crypto.randomBytes(32);
-    const key = crypto.pbkdf2Sync(password, salt, 5000, 32, 'sha512');
-    const cipher = crypto.createCipheriv(algorithm, key, iv);
-    const encrypted = Buffer.concat([cipher.update(secret), cipher.final()]);
+    const key = crypto.pbkdf2Sync(password, new Uint8Array(salt), 5000, 32, 'sha512');
+    const cipher = crypto.createCipheriv(algorithm, new Uint8Array(key), new Uint8Array(iv));
+    
+    const encryptedBuffers = [
+      new Uint8Array(cipher.update(new Uint8Array(Buffer.from(secret)))),
+      new Uint8Array(cipher.final())
+    ];
+    const encrypted = Buffer.concat(encryptedBuffers);
 
     const ivJSON = iv.toJSON();
     const saltJSON = salt.toJSON();
@@ -318,19 +322,24 @@ export class Solana implements Solanaish {
 
   async decrypt(encryptedSecret: string, password: string): Promise<string> {
     const hash = JSON.parse(encryptedSecret);
-    const salt = Buffer.from(hash.salt, 'utf8');
-    const iv = Buffer.from(hash.iv, 'utf8');
+    const salt = new Uint8Array(Buffer.from(hash.salt, 'utf8'));
+    const iv = new Uint8Array(Buffer.from(hash.iv, 'utf8'));
 
     const key = crypto.pbkdf2Sync(password, salt, 5000, 32, 'sha512');
 
-    const decipher = crypto.createDecipheriv(hash.algorithm, key, iv);
+    const decipher = crypto.createDecipheriv(
+      hash.algorithm, 
+      new Uint8Array(key), 
+      iv
+    );
 
-    const decrpyted = Buffer.concat([
-      decipher.update(Buffer.from(hash.encrypted, 'hex')),
-      decipher.final(),
-    ]);
+    const decryptedBuffers = [
+      new Uint8Array(decipher.update(new Uint8Array(Buffer.from(hash.encrypted, 'hex')))),
+      new Uint8Array(decipher.final())
+    ];
+    const decrypted = Buffer.concat(decryptedBuffers);
 
-    return decrpyted.toString();
+    return decrypted.toString();
   }
 
   async getBalance(wallet: Keypair, symbols?: string[]): Promise<Record<string, number>> {
