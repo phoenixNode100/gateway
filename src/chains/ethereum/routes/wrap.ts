@@ -73,18 +73,6 @@ const WRAPPED_ADDRESSES: {
   },
 };
 
-// Helper function to convert transaction to a format matching the CustomTransactionSchema
-const toEthereumTransaction = (transaction: ethers.Transaction) => {
-  return {
-    data: transaction.data,
-    to: transaction.to || '',
-    maxPriorityFeePerGas: transaction.maxPriorityFeePerGas?.toString() || null,
-    maxFeePerGas: transaction.maxFeePerGas?.toString() || null,
-    gasLimit: transaction.gasLimit?.toString() || null,
-    value: transaction.value?.toString() || '0',
-  };
-};
-
 export async function wrapEthereum(fastify: FastifyInstance, network: string, address: string, amount: string) {
   // Get Ethereum instance for the specified network
   const ethereum = await Ethereum.getInstance(network);
@@ -119,19 +107,13 @@ export async function wrapEthereum(fastify: FastifyInstance, network: string, ad
       const iface = new utils.Interface(WETH9ABI);
       const data = iface.encodeFunctionData('deposit');
 
-      // Get gas price
-      const feeData = await ethereum.provider.getFeeData();
-
-      // Build unsigned transaction
+      // Build unsigned transaction - let gateway handle gas parameters
       const unsignedTx = {
         to: wrappedInfo.address,
         data: data,
         value: amountInWei,
         nonce: nonce,
         chainId: ethereum.chainId,
-        gasLimit: ethers.BigNumber.from(ethereum.gasLimitTransaction),
-        maxFeePerGas: feeData.maxFeePerGas,
-        maxPriorityFeePerGas: feeData.maxPriorityFeePerGas,
       };
 
       // Sign with Ledger
@@ -162,17 +144,13 @@ export async function wrapEthereum(fastify: FastifyInstance, network: string, ad
       // Create wrapped token contract instance
       const wrappedContract = new ethers.Contract(wrappedInfo.address, WETH9ABI, wallet);
 
-      // Set transaction parameters
+      // Prepare gas options for wrap transaction
+      const gasOptions = await ethereum.prepareGasOptions();
       const params: any = {
-        gasLimit: ethereum.gasLimitTransaction,
+        ...gasOptions,
         nonce: await ethereum.provider.getTransactionCount(wallet.address),
         value: amountInWei, // Send native token with the transaction
       };
-
-      // Always fetch gas price from the network
-      const currentGasPrice = await ethereum.provider.getGasPrice();
-      params.gasPrice = currentGasPrice.toString();
-      logger.info(`Using network gas price: ${utils.formatUnits(currentGasPrice, 'gwei')} GWEI`);
 
       // Create transaction to call deposit() function
       const depositTx = await wrappedContract.populateTransaction.deposit(params);
